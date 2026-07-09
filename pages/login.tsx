@@ -19,7 +19,14 @@ export default function Login() {
     try {
       const { user } = await signInWithEmailAndPassword(auth, email, password)
       const snap = await getDoc(doc(db, 'users', user.uid))
-      const role = snap.data()?.role ?? 'student'
+      const data = snap.data()
+
+      if (!data?.access_enabled) {
+        router.push('/aguardando')
+        return
+      }
+
+      const role = data?.role ?? 'student'
       router.push(role === 'admin' ? '/admin' : '/portal')
     } catch {
       setError('Email ou senha incorretos.')
@@ -30,49 +37,45 @@ export default function Login() {
 
   return (
     <div className="ef-page-auth">
-      <div style={{ width: '100%', maxWidth: 420 }}>
-        {/* Back link */}
-        <div className="ef-anim" style={{ marginBottom: 24 }}>
-          <Link href="/" style={{ fontSize: '0.875rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <div className="ef-auth-wrap">
+        <div className="ef-anim ef-mb-24">
+          <Link href="/" className="ef-back-link">
             ← Página inicial
           </Link>
         </div>
 
-        {/* Brand mark */}
-        <div className="ef-anim ef-anim-d1" style={{ textAlign: 'center', marginBottom: 36 }}>
-          <div style={{
-            display: 'inline-flex', width: 52, height: 52, borderRadius: 14,
-            background: 'var(--accent)', alignItems: 'center', justifyContent: 'center',
-            fontSize: 22, marginBottom: 18, boxShadow: '0 8px 24px rgba(147,51,234,0.35)',
-          }}>
-            ⚡
-          </div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: 6 }}>EduFlow Pro</h1>
-          <p style={{ fontSize: '0.9375rem' }}>Acesse sua conta para continuar</p>
+        <div className="ef-anim ef-anim-d1 ef-auth-brand">
+          <div className="ef-brand-mark">⚡</div>
+          <h1 className="ef-auth-title">EduFlow Pro</h1>
+          <p className="ef-auth-subtitle">Acesse sua conta para continuar</p>
         </div>
 
-        <div className="ef-card ef-anim ef-anim-d1" style={{ boxShadow: '0 8px 40px rgba(0,0,0,0.45)' }}>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="ef-card ef-anim ef-anim-d1 ef-card-elevated">
+          <form onSubmit={handleSubmit} className="ef-form-stack">
             <div>
-              <label className="ef-label">E-mail</label>
+              <label className="ef-label" htmlFor="login-email">E-mail</label>
               <input
+                id="login-email"
                 className="ef-input"
                 type="email"
                 placeholder="seu@email.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
+                required
               />
             </div>
             <div>
-              <label className="ef-label">Senha</label>
+              <label className="ef-label" htmlFor="login-password">Senha</label>
               <input
+                id="login-password"
                 className="ef-input"
                 type="password"
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
+                required
               />
             </div>
 
@@ -84,15 +87,18 @@ export default function Login() {
               type="submit"
               className="ef-btn ef-btn-primary ef-btn-full"
               disabled={loading}
-              style={{ marginTop: 4 }}
             >
               {loading ? 'Entrando...' : 'Entrar na plataforma'}
             </button>
           </form>
 
+          <p className="ef-form-footer-link">
+            <Link href="/forgot-password">Esqueci minha senha</Link>
+          </p>
+
           <div className="ef-divider" />
 
-          <p style={{ textAlign: 'center', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+          <p className="ef-muted-center">
             Ainda não é aluno?{' '}
             <Link href="/">Matricule-se agora</Link>
           </p>

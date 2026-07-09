@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Perfil do usuário: leitura própria; escrita limitada a campos seguros
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if false; // criado apenas pelo Admin SDK (webhook)
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['last_login', 'name']);
+      allow delete: if false;
+    }
+
+    // Progresso do curso: aluno só lê/escreve o próprio documento
+    match /courses/{courseId}/progress/{uid} {
+      allow read, write: if isOwner(uid);
+      allow read: if isAdmin();
+    }
+  }
+}

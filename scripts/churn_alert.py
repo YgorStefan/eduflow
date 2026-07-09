@@ -23,8 +23,11 @@ def _init_clients() -> None:
     if not firebase_admin._apps:
         firebase_admin.initialize_app(cred)
     db = firestore.client()
+    supabase_url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
+    if not supabase_url:
+        raise KeyError("SUPABASE_URL ou NEXT_PUBLIC_SUPABASE_URL é obrigatório")
     supabase = create_client(
-        os.environ["SUPABASE_URL"],
+        supabase_url,
         os.environ["SUPABASE_SERVICE_ROLE_KEY"],
     )
 
@@ -45,8 +48,23 @@ def create_clickup_task(student_name: str, student_email: str) -> str | None:
     return None
 
 
-def log_to_supabase(student_email: str, clickup_task_id: str | None) -> None:
+def resolve_student_id(email: str, supabase_id: str | None = None) -> str | None:
+    """Resolve student_id via campo Firestore ou lookup por email no Supabase."""
+    if supabase_id:
+        return supabase_id
+    result = supabase.table("students").select("id").eq("email", email).limit(1).execute()
+    if result.data:
+        return result.data[0]["id"]
+    return None
+
+
+def log_to_supabase(student_email: str, clickup_task_id: str | None, supabase_id: str | None = None) -> None:
+    student_id = resolve_student_id(student_email, supabase_id)
+    if not student_id:
+        print(f"Aluno sem student_id no Supabase: {student_email}")
+        return
     supabase.table("churn_alerts").insert({
+        "student_id": student_id,
         "clickup_task_id": clickup_task_id,
     }).execute()
 
@@ -65,7 +83,7 @@ def run() -> None:
 
         print(f"Aluno inativo: {data['email']}")
         task_id = create_clickup_task(data["name"], data["email"])
-        log_to_supabase(data["email"], task_id)
+        log_to_supabase(data["email"], task_id, data.get("supabase_id"))
 
 
 if __name__ == "__main__":

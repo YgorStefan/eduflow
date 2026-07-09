@@ -1,105 +1,119 @@
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { doc, onSnapshot, updateDoc, arrayUnion, arrayRemove, setDoc } from 'firebase/firestore'
 import { db } from '@/lib/firebase-client'
-import { COURSE_MODULES, calcProgressPct } from '@/lib/course-content'
+import { getCourseBySlug, calcCourseProgressPct, getLessonIds, getAllLessons } from '@/lib/courses'
+import { CertificateDownload } from '@/components/portal/CertificateDownload'
 
 interface Progress {
   completed_lessons: string[]
 }
 
-export function CourseProgress({ uid, courseId }: { uid: string; courseId: string }) {
+export function CourseProgress({
+  uid,
+  courseId,
+  studentName,
+}: {
+  uid: string
+  courseId: string
+  studentName: string
+}) {
+  const course = getCourseBySlug(courseId)
   const [completed, setCompleted] = useState<string[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!course) return
     const ref = doc(db, 'courses', courseId, 'progress', uid)
-    return onSnapshot(ref,
+    return onSnapshot(
+      ref,
       (snap) => {
         setCompleted(snap.exists() ? (snap.data() as Progress).completed_lessons ?? [] : [])
         setLoaded(true)
+        setError(null)
       },
-      (err) => console.error('CourseProgress listener error:', err)
+      () => {
+        setError('Não foi possível carregar o progresso.')
+        setLoaded(true)
+      }
     )
-  }, [uid, courseId])
+  }, [uid, courseId, course])
 
   async function toggle(lessonId: string) {
     const ref = doc(db, 'courses', courseId, 'progress', uid)
     const done = completed.includes(lessonId)
     try {
-      await updateDoc(ref, { completed_lessons: done ? arrayRemove(lessonId) : arrayUnion(lessonId) })
+      await updateDoc(ref, {
+        completed_lessons: done ? arrayRemove(lessonId) : arrayUnion(lessonId),
+      })
     } catch {
       await setDoc(ref, { completed_lessons: [lessonId] }, { merge: true })
     }
   }
 
-  if (!loaded) {
-    return (
-      <div style={{ height: 8, borderRadius: 100, background: 'var(--bg-elevated)', animation: 'ef-pulse 1.5s ease infinite' }} />
-    )
+  if (!course) {
+    return <p className="ef-text-muted">Curso não encontrado no catálogo.</p>
   }
 
-  const pct = calcProgressPct(completed)
+  if (!loaded) {
+    return <div className="ef-skeleton-bar" />
+  }
+
+  const pct = calcCourseProgressPct(course, completed)
+  const total = getLessonIds(course).length
+  const firstIncomplete = getAllLessons(course).find((l) => !completed.includes(l.id))
 
   return (
     <div>
-      {/* Progress bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-        <span style={{ fontSize: '0.875rem' }}>
-          {completed.length} / {COURSE_MODULES.flatMap(m => m.lessons).length} aulas
+      {error && <div className="ef-alert-error ef-mb-16" role="alert">{error}</div>}
+
+      <div className="ef-progress-header">
+        <span className="ef-progress-count">
+          {completed.length} / {total} aulas
         </span>
-        <span style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--accent)' }}>{pct}%</span>
+        <span className="ef-progress-pct">{pct}%</span>
       </div>
-      <div className="ef-progress-track" style={{ marginBottom: 28 }}>
+      <div className="ef-progress-track ef-mb-28">
         <div className="ef-progress-fill" style={{ width: `${pct}%` }} />
       </div>
 
-      {/* Modules */}
-      {COURSE_MODULES.map((mod) => (
-        <div key={mod.id} style={{ marginBottom: 24 }}>
-          <p style={{
-            fontSize: '0.8rem', fontWeight: 800,
-            textTransform: 'uppercase', letterSpacing: '0.07em',
-            color: 'var(--accent)', marginBottom: 10,
-          }}>
-            {mod.title}
-          </p>
+      {pct === 100 && (
+        <div className="ef-mb-24">
+          <CertificateDownload studentName={studentName || 'Aluno'} courseName={course.name} />
+        </div>
+      )}
+
+      {firstIncomplete && (
+        <Link
+          href={`/portal/aula/${firstIncomplete.id}?course=${course.slug}`}
+          className="ef-btn ef-btn-primary ef-mb-24"
+        >
+          Continuar: {firstIncomplete.title} →
+        </Link>
+      )}
+
+      {course.modules.map((mod) => (
+        <div key={mod.id} className="ef-module-block">
+          <p className="ef-module-title">{mod.title}</p>
           {mod.lessons.map((lesson) => {
             const done = completed.includes(lesson.id)
             return (
-              <div
-                key={lesson.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => toggle(lesson.id)}
-                onKeyDown={(e) => e.key === 'Enter' && toggle(lesson.id)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: 12,
-                  padding: '10px 14px', borderRadius: 8, marginBottom: 6,
-                  cursor: 'pointer',
-                  background: done ? 'var(--success-dim)' : 'var(--bg-elevated)',
-                  border: `1px solid ${done ? 'rgba(52,211,153,0.25)' : 'var(--border)'}`,
-                  transition: 'all var(--transition)',
-                }}
-              >
-                <div style={{
-                  width: 20, height: 20, borderRadius: '50%', flexShrink: 0,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: '0.65rem', fontWeight: 800,
-                  background: done ? 'var(--success)' : 'transparent',
-                  border: `2px solid ${done ? 'var(--success)' : 'var(--border)'}`,
-                  color: '#fff',
-                  transition: 'all var(--transition)',
-                }}>
+              <div key={lesson.id} className={`ef-lesson-row ${done ? 'ef-lesson-done' : ''}`}>
+                <button
+                  type="button"
+                  className={`ef-check ${done ? 'ef-check-on' : ''}`}
+                  aria-label={done ? 'Desmarcar aula' : 'Marcar como concluída'}
+                  onClick={() => toggle(lesson.id)}
+                >
                   {done ? '✓' : ''}
-                </div>
-                <span style={{
-                  fontSize: '0.875rem',
-                  color: done ? 'var(--text-muted)' : 'var(--text-primary)',
-                  textDecoration: done ? 'line-through' : 'none',
-                  transition: 'color var(--transition)',
-                }}>
+                </button>
+                <Link
+                  href={`/portal/aula/${lesson.id}?course=${course.slug}`}
+                  className="ef-lesson-link"
+                >
                   {lesson.title}
-                </span>
+                </Link>
               </div>
             )
           })}

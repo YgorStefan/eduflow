@@ -1,83 +1,99 @@
+import { useEffect, useState } from 'react'
+import { onAuthStateChanged, signOut } from 'firebase/auth'
+import { doc, onSnapshot } from 'firebase/firestore'
+import { auth, db } from '@/lib/firebase-client'
+import { useRouter } from 'next/router'
+import Link from 'next/link'
+
 export default function Aguardando() {
+  const router = useRouter()
+  const [ready, setReady] = useState(false)
+  const [email, setEmail] = useState('')
+
+  useEffect(() => {
+    let unsubDoc: (() => void) | null = null
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      unsubDoc?.()
+      unsubDoc = null
+
+      if (!user) {
+        router.replace('/login')
+        return
+      }
+
+      setEmail(user.email ?? '')
+      setReady(true)
+
+      unsubDoc = onSnapshot(doc(db, 'users', user.uid), (snap) => {
+        const data = snap.data()
+        if (data?.access_enabled) {
+          router.replace(data.role === 'admin' ? '/admin' : '/portal')
+        }
+      })
+    })
+
+    return () => {
+      unsubAuth()
+      unsubDoc?.()
+    }
+  }, [router])
+
   const steps = [
-    { label: 'Pagamento recebido',     done: true,  active: false },
-    { label: 'Confirmando transação',  done: false, active: true  },
-    { label: 'Liberando seu acesso',   done: false, active: false },
+    { label: 'Conta autenticada', done: true, active: false },
+    { label: 'Aguardando liberação', done: false, active: true },
+    { label: 'Acesso ao portal', done: false, active: false },
   ]
 
+  if (!ready) return null
+
   return (
-    <div className="ef-page-auth" style={{ gap: '2rem' }}>
-      {/* Spinner */}
-      <div style={{ position: 'relative', width: 72, height: 72 }}>
-        <div style={{
-          position: 'absolute', inset: 0, borderRadius: '50%',
-          border: '2px solid var(--border)',
-        }} />
-        <div style={{
-          position: 'absolute', inset: 0, borderRadius: '50%',
-          border: '2px solid transparent',
-          borderTopColor: 'var(--accent)',
-          animation: 'ef-spin 0.85s linear infinite',
-        }} />
-        <div style={{
-          position: 'absolute', inset: 14,
-          borderRadius: '50%',
-          background: 'var(--accent-dim)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 18,
-        }}>
-          ⚡
-        </div>
+    <div className="ef-page-auth ef-aguardando">
+      <div className="ef-spinner-wrap" aria-hidden>
+        <div className="ef-spinner-ring" />
+        <div className="ef-spinner-spin" />
+        <div className="ef-spinner-core">⚡</div>
       </div>
 
-      {/* Title */}
-      <div className="ef-anim" style={{ textAlign: 'center', maxWidth: 360 }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800, marginBottom: 10 }}>
-          Processando pagamento
-        </h1>
-        <p style={{ fontSize: '0.9375rem', lineHeight: 1.75 }}>
-          Seu pagamento está sendo confirmado. Em breve você receberá um e-mail com as instruções de acesso.
+      <div className="ef-anim ef-text-center ef-max-360">
+        <h1 className="ef-auth-title">Acesso pendente</h1>
+        <p className="ef-auth-subtitle">
+          Sua conta{email ? ` (${email})` : ''} ainda não tem acesso liberado.
+          Assim que o pagamento for confirmado, você será redirecionado automaticamente.
         </p>
       </div>
 
-      {/* Step tracker */}
-      <div className="ef-card ef-anim ef-anim-d1" style={{ width: '100%', maxWidth: 340 }}>
+      <div className="ef-card ef-anim ef-anim-d1 ef-max-340">
         {steps.map((step, i) => (
           <div
             key={i}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 14,
-              padding: i === 0 ? '0 0 16px' : i === steps.length - 1 ? '16px 0 0' : '16px 0',
-              borderBottom: i < steps.length - 1 ? '1px solid var(--border)' : 'none',
-            }}
+            className={`ef-step-row ${i < steps.length - 1 ? 'ef-step-row-border' : ''}`}
           >
-            <div style={{
-              width: 26, height: 26, borderRadius: '50%', flexShrink: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '0.7rem', fontWeight: 800,
-              background: step.done
-                ? 'var(--success-dim)'
-                : step.active
-                  ? 'var(--accent-dim)'
-                  : 'var(--bg-elevated)',
-              color: step.done
-                ? 'var(--success)'
-                : step.active
-                  ? 'var(--accent)'
-                  : 'var(--text-muted)',
-              border: step.active ? '1px solid rgba(147,51,234,0.3)' : '1px solid transparent',
-            }}>
+            <div
+              className={`ef-step-dot ${
+                step.done ? 'ef-step-done' : step.active ? 'ef-step-active' : 'ef-step-idle'
+              }`}
+            >
               {step.done ? '✓' : step.active ? '◉' : '○'}
             </div>
-            <span style={{
-              fontSize: '0.9rem',
-              fontWeight: step.done || step.active ? 600 : 400,
-              color: step.done || step.active ? 'var(--text-primary)' : 'var(--text-muted)',
-            }}>
+            <span
+              className={`ef-step-label ${
+                step.done || step.active ? 'ef-step-label-on' : ''
+              }`}
+            >
               {step.label}
             </span>
           </div>
         ))}
+      </div>
+
+      <div className="ef-aguardando-actions">
+        <Link href="/portal" className="ef-btn ef-btn-ghost">
+          Já tenho acesso — tentar portal
+        </Link>
+        <button type="button" className="ef-btn ef-btn-ghost" onClick={() => signOut(auth)}>
+          Sair
+        </button>
       </div>
     </div>
   )

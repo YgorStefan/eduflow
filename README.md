@@ -1,19 +1,19 @@
 # EduFlow Pro
 
-Sistema de retenção e operação de alunos — do checkout ao portal, com detecção automática de churn.
+Sistema de retenção e operação de alunos — do checkout ao portal LMS, com detecção automática de churn.
 
-Construído como portfólio, demonstrando integrações reais, código Node.js/Python, SQL/NoSQL e infraestrutura sem custo.
+Construído como portfólio comercializável: integrações reais (Stripe, Supabase, Firebase, ClickUp), multi-curso, aulas com vídeo embed, certificado, admin operacional e esteira de testes.
 
 ---
 
 ## Visão Geral
 
-O fluxo completo funciona assim:
-
-1. Aluno preenche checkout com Stripe Elements e paga
-2. Stripe dispara webhook → API valida assinatura e orquestra escritas em Supabase + Firebase
-3. Aluno recebe acesso ao portal via Firebase Auth
-4. Script Python roda diariamente via GitHub Actions e cria tasks no ClickUp para alunos inativos há 7+ dias
+1. Aluno escolhe um curso no catálogo e paga via Stripe Elements
+2. Stripe dispara webhook → API valida assinatura, garante idempotência e orquestra Supabase + Firebase
+3. Aluno recebe e-mail de primeiro acesso (Firebase Auth) e entra no portal
+4. Portal libera aulas (texto + vídeo), progresso em tempo real e certificado ao 100%
+5. Admin suspende/reativa alunos, reenvia convites e acompanha churn/erros
+6. Script Python roda diariamente via GitHub Actions e cria tasks no ClickUp para inativos (7+ dias)
 
 ---
 
@@ -31,6 +31,7 @@ O fluxo completo funciona assim:
 | Script de retenção | Python 3.11 |
 | CI/CD + cron | GitHub Actions |
 | Deploy | Vercel |
+| E2E | Playwright |
 
 ---
 
@@ -39,39 +40,31 @@ O fluxo completo funciona assim:
 ```
 eduflow/
 ├── pages/
-│   ├── index.tsx                    # Landing + checkout
-│   ├── login.tsx                    # Login via Firebase Auth
-│   ├── portal.tsx                   # Portal do aluno (protegido)
-│   ├── admin.tsx                    # Dashboard admin (protegido)
-│   ├── aguardando.tsx               # Página de acesso pendente
+│   ├── index.tsx                    # Landing + catálogo
+│   ├── checkout.tsx                 # Checkout por curso (?course=slug)
+│   ├── login.tsx / forgot-password.tsx
+│   ├── aguardando.tsx               # Acesso pendente (poll Firestore)
+│   ├── portal.tsx                   # Portal do aluno
+│   ├── portal/aula/[lessonId].tsx   # Player de aula
+│   ├── admin.tsx                    # Dashboard operacional
+│   ├── termos.tsx / privacidade.tsx / reembolso.tsx
 │   └── api/
-│       ├── create-payment-intent.ts # Cria PaymentIntent no Stripe
-│       ├── webhooks/stripe.ts       # Recebe eventos do Stripe
-│       └── admin/students.ts        # Listagem de alunos (admin)
-├── components/
-│   ├── checkout/CheckoutForm.tsx    # Formulário Stripe Elements
-│   ├── portal/CourseProgress.tsx    # Progresso em tempo real (Firestore)
-│   └── admin/
-│       ├── StudentTable.tsx         # Tabela de alunos com status
-│       └── RevenueChart.tsx         # Gráfico de faturamento mensal
+│       ├── create-payment-intent.ts # Preço server-side do catálogo
+│       ├── webhooks/stripe.ts       # Idempotente + matrícula
+│       ├── health.ts
+│       └── admin/                   # students, student-action, logs
 ├── lib/
-│   ├── firebase-client.ts           # Firebase SDK (browser)
-│   ├── firebase-admin.ts            # Firebase Admin SDK (servidor)
-│   ├── supabase.ts                  # Supabase client (anon + admin)
-│   └── stripe.ts                   # Stripe server client
-├── middleware/
-│   └── withAuth.ts                  # HOC para rotas protegidas
-├── scripts/
-│   └── churn_alert.py               # Detecta inativos → cria task ClickUp
-├── tests/
-│   ├── api/stripe-webhook.test.ts   # Testes do webhook handler
-│   └── python/test_churn_alert.py   # Testes do script Python
-├── supabase/
-│   └── migrations/001_initial.sql   # Schema completo
-└── .github/
-    └── workflows/
-        ├── ci.yml                   # Testes em todo PR
-        └── churn.yml                # Cron diário do script Python
+│   ├── courses.ts                   # Catálogo multi-curso + conteúdo
+│   ├── course-content.ts            # Compat do curso principal
+│   ├── certificate.ts               # Geração PNG do certificado
+│   └── ...
+├── firestore.rules                  # Rules versionadas
+├── supabase/migrations/
+│   ├── 001_initial.sql
+│   └── 002_hardening.sql            # Idempotência, unique, RLS
+├── scripts/churn_alert.py
+├── tests/                           # Jest, Playwright, load, pytest
+└── .github/workflows/
 ```
 
 ---
@@ -83,70 +76,53 @@ eduflow/
 - Node.js 20+
 - Python 3.11+
 - Conta Stripe (test mode)
-- Projeto Firebase (Firestore + Auth habilitados)
+- Projeto Firebase (Firestore + Auth)
 - Projeto Supabase
 - Workspace ClickUp
-- Webhook Discord (opcional, para alertas de erro)
+- Webhook Discord (opcional)
 
 ### 1. Instalar dependências
 
 ```bash
 npm install
 pip install -r scripts/requirements.txt
+npx playwright install chromium
 ```
 
-### 2. Configurar variáveis de ambiente
+### 2. Variáveis de ambiente
 
 ```bash
 cp .env.local.example .env.local
 ```
 
-Preencher `.env.local` com as credenciais reais (ver seção abaixo).
+### 3. Migrações Supabase
 
-### 3. Executar a migração no Supabase
+No SQL Editor, executar nesta ordem:
 
-No painel do Supabase → SQL Editor, executar o conteúdo de:
+1. `supabase/migrations/001_initial.sql`
+2. `supabase/migrations/002_hardening.sql`
 
-```
-supabase/migrations/001_initial.sql
-```
+### 4. Firebase Security Rules
 
-Isso cria as tabelas: `students`, `enrollments`, `payments`, `churn_alerts`, `error_logs`.
+Publicar o arquivo `firestore.rules` do repositório (Console → Firestore → Rules), ou copiar o conteúdo.
 
-### 4. Configurar Firebase Security Rules
+### 5. Criar o primeiro admin
 
-No console do Firebase → Firestore → Rules:
+1. Faça login uma vez como aluno (ou crie o usuário via webhook de pagamento)
+2. No Firestore, em `users/{uid}`, defina `role: "admin"` e `access_enabled: true`
+3. Acesse `/admin`
 
-```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-    }
-    match /courses/{courseId}/progress/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
-    }
-  }
-}
-```
-
-### 5. Rodar em desenvolvimento
+### 6. Desenvolvimento
 
 ```bash
 npm run dev
 ```
 
-Para testar o webhook do Stripe localmente:
+Webhook local:
 
 ```bash
-# Terminal 1 — servidor
-npm run dev
-
-# Terminal 2 — Stripe CLI
 stripe listen --forward-to localhost:3000/api/webhooks/stripe
 
-# Terminal 3 — simular pagamento
 stripe trigger payment_intent.succeeded \
   --override "payment_intent:metadata.customer_name=João Silva" \
   --override "payment_intent:metadata.customer_email=joao@email.com" \
@@ -163,13 +139,13 @@ NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_...
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-# Firebase (client — browser)
+# Firebase (client)
 NEXT_PUBLIC_FIREBASE_API_KEY=...
 NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=...
 NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
 NEXT_PUBLIC_FIREBASE_APP_ID=...
 
-# Firebase (admin — servidor)
+# Firebase (admin)
 FIREBASE_PROJECT_ID=...
 FIREBASE_CLIENT_EMAIL=...
 FIREBASE_PRIVATE_KEY=...
@@ -185,18 +161,40 @@ CLICKUP_LIST_ID=...
 
 # Discord (opcional)
 DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
+
+# Portal — comunidade e suporte
+NEXT_PUBLIC_DISCORD_INVITE_URL=https://discord.gg/...
+NEXT_PUBLIC_SUPPORT_EMAIL=suporte@eduflow.example
+NEXT_PUBLIC_SUPPORT_WHATSAPP=5511999999999
 ```
+
+O script Python aceita `SUPABASE_URL` **ou** `NEXT_PUBLIC_SUPABASE_URL`.
+
+---
+
+## Catálogo de cursos
+
+Definido em `lib/courses.ts` (sem CMS):
+
+| Slug | Nome | Preço |
+|------|------|-------|
+| `mentoria-eduflow` | Mentoria EduFlow Pro | R$ 497 |
+| `produtividade-avancada` | Produtividade Avançada | R$ 297 |
+
+O endpoint `/api/create-payment-intent` **ignora** `amount` do client e usa o preço do catálogo.
 
 ---
 
 ## Testes
 
 ```bash
-# TypeScript (webhook handler)
-npm test
-
-# Python (script de churn)
-python -m pytest tests/python/ -v
+npm run lint
+npm run typecheck
+npm test                 # Jest (unit + API)
+npm run test:python      # pytest churn
+npm run test:e2e         # Playwright (sobe next dev)
+npm run build && npm start
+npm run test:load        # carga em /api/health (servidor precisa estar up)
 ```
 
 ---
@@ -209,49 +207,38 @@ python -m pytest tests/python/ -v
 npx vercel --prod
 ```
 
-Após o deploy, configurar todas as variáveis de ambiente no painel do Vercel (Settings → Environment Variables).
+Configure todas as variáveis no painel da Vercel. Aponte o webhook Stripe para `https://<seu-dominio>/api/webhooks/stripe`.
 
 ### GitHub Actions
 
-Adicionar os seguintes secrets no repositório (Settings → Secrets → Actions):
+Secrets necessários: `FIREBASE_*`, `CLICKUP_*`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
 
-| Secret | Descrição |
-|--------|-----------|
-| `FIREBASE_PROJECT_ID` | ID do projeto Firebase |
-| `FIREBASE_CLIENT_EMAIL` | Email da service account |
-| `FIREBASE_PRIVATE_KEY` | Chave privada da service account |
-| `CLICKUP_API_TOKEN` | Token da API do ClickUp |
-| `CLICKUP_LIST_ID` | ID da lista de tasks no ClickUp |
-| `SUPABASE_URL` | URL do projeto Supabase |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service role key do Supabase |
-
-Os workflows fazem:
-- **ci.yml** — roda Jest e pytest em todo PR e push para `main`
-- **churn.yml** — executa o script de churn diariamente às 9h UTC
+- **ci.yml** — lint, typecheck, Jest, build, pytest, Playwright
+- **churn.yml** — cron diário 9h UTC
 
 ---
 
 ## Modelo de Dados
 
-### Supabase (PostgreSQL)
+### Supabase
 
-- **students** — alunos cadastrados (email, nome)
-- **enrollments** — matrículas por curso com status (`active` / `suspended` / `completed`)
-- **payments** — histórico financeiro vinculado ao Stripe
-- **churn_alerts** — log de alertas de inatividade
-- **error_logs** — erros capturados pela API
+- `students`, `enrollments` (unique student+course), `payments`
+- `churn_alerts`, `error_logs`
+- `processed_stripe_events` — idempotência de webhooks
+- RLS habilitado (acesso via service role na API)
 
-### Firebase Firestore
+### Firestore
 
-- **users/{uid}** — perfil em tempo real: `access_enabled`, `last_login`, `role`, `supabase_id`
-- **courses/{courseId}/progress/{uid}** — progresso do aluno por curso
+- `users/{uid}` — `access_enabled`, `role`, `enrolled_courses`, `supabase_id`, `last_login`
+- `courses/{courseId}/progress/{uid}` — `completed_lessons[]`
 
 ---
 
 ## Segurança
 
-- Assinatura do webhook Stripe validada em toda requisição
-- Chaves de API exclusivamente em variáveis de ambiente
-- Firebase Security Rules: usuário acessa apenas o próprio documento
-- API admin protegida por verificação de token Firebase + checagem de `role: admin` no Firestore
-- `supabaseAdmin` (service role) nunca exposto ao bundle do cliente
+- Preço sempre server-side (catálogo)
+- Webhook Stripe com assinatura + deduplicação por `event.id`
+- Admin API: Bearer Firebase + `role: admin`
+- `.env` / `.env.local` / `.deploy.env` no `.gitignore`
+- Firestore rules versionadas em `firestore.rules`
+- Service role Supabase nunca no bundle do cliente
